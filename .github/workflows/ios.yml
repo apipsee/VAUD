@@ -11,8 +11,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-ipa:
-    name: Build unsigned IPA
+  ios:
+    name: Build IPA + tests
     runs-on: macos-15-intel
     steps:
       - name: Checkout
@@ -58,33 +58,80 @@ jobs:
           path: build/VAUD-unsigned.ipa
           if-no-files-found: error
 
-  test:
-    name: Unit + UI tests (simulator)
-    runs-on: macos-15-intel
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install XcodeGen
+      - name: Diagnose simulators
         run: |
-          curl -L --fail --silent --show-error \
-            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip \
-            -o "$RUNNER_TEMP/xcodegen.zip"
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-dist"
-          sudo bash "$RUNNER_TEMP/xcodegen-dist/xcodegen/install.sh"
+          xcode-select -p
+          xcodebuild -version
+          ls /Applications | grep -i xcode || true
+          xcrun simctl list runtimes || true
+          xcrun simctl list devices available | head -40 || true
 
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      - name: Run tests
+      - name: Run unit + UI tests
         run: |
           set -o pipefail
+
+          # Prefer an Xcode whose iOS simulator runtime is actually installed.
+          pick_xcode() {
+            for XC in "$(xcode-select -p | sed 's#/Contents/Developer##')" \
+                      /Applications/Xcode_26.3.app /Applications/Xcode_26.2.app \
+                      /Applications/Xcode_26.1.1.app /Applications/Xcode_26.0.1.app \
+                      /Applications/Xcode_16.4.app; do
+              [ -d "$XC" ] || continue
+              sudo xcode-select -s "$XC/Contents/Developer" >/dev/null 2>&1 || continue
+              if xcrun simctl list devices available | grep -q "iPhone"; then
+                echo "Selected Xcode: $XC"
+                return 0
+              fi
+            done
+            return 1
+          }
+          pick_xcode || true
+          xcodebuild -version
+
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          preferred = ["iPhone 16 Pro", "iPhone 17 Pro", "iPhone 16", "iPhone 17"]
+          best = None
+          for runtime in sorted(data.keys()):
+              if "iOS" not in runtime:
+                  continue
+              for dev in data[runtime]:
+                  if not dev.get("isAvailable"):
+                      continue
+                  name = dev.get("name", "")
+                  if name in preferred:
+                      score = preferred.index(name)
+                  elif name.startswith("iPhone"):
+                      score = 99
+                  else:
+                      continue
+                  if best is None or score <= best[0]:
+                      best = (score, dev["udid"])
+          print(best[1] if best else "")
+          ')
+
+          if [ -z "$UDID" ]; then
+            RUNTIME=$(xcrun simctl list runtimes -j | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["runtimes"]
+          print(next((r["identifier"] for r in runtimes if r.get("platform") == "iOS" and r.get("isAvailable")), ""))
+          ')
+            echo "No simulator device found; runtime=$RUNTIME"
+            if [ -n "$RUNTIME" ]; then
+              UDID=$(xcrun simctl create "VAUD-Test" "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro" "$RUNTIME" || true)
+            fi
+          fi
+
+          echo "Simulator UDID: $UDID"
+          test -n "$UDID"
+
           xcodebuild test \
             -project VAUD.xcodeproj \
             -scheme VAUD \
-            -destination 'platform=iOS Simulator,name=iPhone 16 Pro,OS=latest' \
+            -destination "platform=iOS Simulator,id=$UDID" \
             -resultBundlePath TestResults.xcresult \
-            2>&1 | tee xcodebuild.log | tail -n 120
+            2>&1 | tee xcodebuild.log | tail -n 150
 
       - name: Export screenshots
         if: always()
