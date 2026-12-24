@@ -80,14 +80,19 @@ struct FoldersView: View {
             .padding(14)
             .frame(height: 118, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(
-                        active
-                            ? AnyShapeStyle(LinearGradient(colors: [.vaudPurple, .vaudPurpleDeep], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            : AnyShapeStyle(.ultraThinMaterial)
-                    )
-            )
+            .background {
+                if active {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(LinearGradient(colors: [.vaudPurple, .vaudPurpleDeep], startPoint: .topLeading, endPoint: .bottomTrailing))
+                } else {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .fill(Color.black.opacity(0.25))
+                        )
+                }
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .strokeBorder(Color.white.opacity(active ? 0.30 : 0.09), lineWidth: 1)

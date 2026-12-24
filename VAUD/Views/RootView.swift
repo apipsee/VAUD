@@ -5,22 +5,21 @@ import UIKit
 struct RootView: View {
     @StateObject private var recorder = Recorder()
     @State private var tab: AppTab = .home
+    @State private var contentOpacity: Double = 1
 
     var body: some View {
         ZStack(alignment: .bottom) {
             Color.black.ignoresSafeArea()
 
-            ZStack {
-                content
-                    .id(tab)
-                    .transition(.opacity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.easeInOut(duration: 0.22), value: tab)
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(contentOpacity)
 
-            TabBar(selection: $tab, isDisabled: recorder.isRecording)
-                .padding(.horizontal, 24)
-                .padding(.bottom, Layout.tabBarBottomPadding)
+            TabBar(selection: tab, isDisabled: recorder.isRecording) { newTab in
+                selectTab(newTab)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, Layout.tabBarBottomPadding)
         }
         .environmentObject(recorder)
         .environmentObject(recorder.library)
@@ -74,11 +73,22 @@ struct RootView: View {
         }
     }
 
+    /// Simple fade: swap the screen instantly, then fade the new content in.
+    /// (No `.id()` / `.transition` cross-fade — animating a whole screen swap that contains a
+    /// `List` can leave SwiftUI stuck in a layout loop.)
     private func selectTab(_ newTab: AppTab) {
-        guard !recorder.isRecording else { return }
+        guard !recorder.isRecording, newTab != tab else { return }
         Haptics.tap()
-        withAnimation(.easeInOut(duration: 0.2)) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
             tab = newTab
+            contentOpacity = 0
+        }
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: 0.22)) {
+                contentOpacity = 1
+            }
         }
     }
 

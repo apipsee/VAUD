@@ -47,8 +47,9 @@ enum AppTab: Int, CaseIterable, Identifiable {
 
 /// Floating liquid-glass bar with five icon-only tabs.
 struct TabBar: View {
-    @Binding var selection: AppTab
+    let selection: AppTab
     var isDisabled: Bool = false
+    let onSelect: (AppTab) -> Void
 
     var body: some View {
         HStack(spacing: 0) {
@@ -83,10 +84,7 @@ struct TabBar: View {
         let isSelected = selection == tab
         return Button {
             guard !isDisabled, selection != tab else { return }
-            Haptics.tap()
-            withAnimation(.easeInOut(duration: 0.2)) {
-                selection = tab
-            }
+            onSelect(tab)
         } label: {
             VStack(spacing: 2) {
                 Image(systemName: isSelected ? tab.activeIcon : tab.icon)
