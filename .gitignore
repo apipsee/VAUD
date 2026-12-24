@@ -1,0 +1,12 @@
+.DS_Store
+build/
+DerivedData/
+TestResults.xcresult
+artifacts/
+xcuserdata/
+*.xcodeproj
+*.xcworkspace
+*.ipa
+*.dSYM.zip
+*.dSYM
+__pycache__/

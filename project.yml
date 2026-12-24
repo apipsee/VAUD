@@ -1,0 +1,78 @@
+name: VAUD
+options:
+  bundleIdPrefix: com.apipsee
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+targets:
+  VAUD:
+    type: application
+    platform: iOS
+    sources:
+      - path: VAUD
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.apipsee.vaud
+        INFOPLIST_FILE: Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SWIFT_STRICT_CONCURRENCY: minimal
+        CODE_SIGN_STYLE: Automatic
+
+  VAUDTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: VAUDTests
+    dependencies:
+      - target: VAUD
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.apipsee.vaud.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+  VAUDUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: VAUDUITests
+    dependencies:
+      - target: VAUD
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.apipsee.vaud.uitests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  VAUD:
+    build:
+      targets:
+        VAUD: all
+        VAUDTests: [test]
+        VAUDUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - name: VAUDTests
+          parallelizable: false
+        - name: VAUDUITests
+          parallelizable: false
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release
