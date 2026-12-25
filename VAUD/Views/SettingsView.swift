@@ -6,17 +6,28 @@ import UIKit
 struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var camera: CameraController
+    @EnvironmentObject private var mic: MicInputController
     @Environment(\.openURL) private var openURL
 
     @State private var photoStatus: PHAuthorizationStatus = .notDetermined
+    @State private var showMicSheet = false
 
     private let steps: [(title: String, detail: String)] = [
+        ("Pilih lensa", "Ketuk chip lensa di kanan atas kamera: Selfie → 0.5× → 1× → 2× → Selfie."),
         ("Pilih soundtrack", "Ketuk ikon musik di kiri atas. Ambil lagu dari Files atau Music Library."),
         ("Lihat visualizer", "Batang FFT bergerak mengikuti file yang diputar — bukan mikrofon."),
+        ("Foto atau video", "Switch Foto/Video di bawah kamera. Foto punya flash, rasio, timer; video punya zoom."),
         ("Rekam", "Ketuk tombol record. Video dan audio mulai bersamaan."),
-        ("Preview 3 detik", "Tonton hasilnya, lalu bagikan ke TikTok / IG atau simpan ke Fotos."),
+        ("Mikrofon (opsional)", "Nyalakan mic kapan saja; suaranya jadi track tambahan di samping soundtrack."),
+        ("Preview", "Tonton hasilnya, lalu bagikan ke TikTok / IG atau simpan ke Fotos."),
         ("Rapikan", "Pindahkan hasil ke folder Good atau Junk dari tab Folders.")
     ]
+
+    private var versionString: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "2"
+        return "\(version) (\(build))"
+    }
 
     var body: some View {
         ScrollView {
@@ -24,6 +35,7 @@ struct SettingsView: View {
                 header
                 heroCard
                 howToCard
+                micCard
                 storageCard
                 permissionsCard
                 linksCard
@@ -36,6 +48,10 @@ struct SettingsView: View {
         .background(ScreenBackground())
         .onAppear {
             photoStatus = PhotoLibrarySaver.currentAddStatus()
+        }
+        .sheet(isPresented: $showMicSheet) {
+            MicSettingsSheet()
+                .environmentObject(mic)
         }
     }
 
@@ -63,7 +79,7 @@ struct SettingsView: View {
                     .tracking(6)
                     .padding(.leading, 6)
                     .foregroundStyle(.white)
-                Text("1.0.0")
+                Text(versionString)
                     .font(.vaudMono(11, .bold))
                     .foregroundStyle(Color.vaudPurple)
                     .padding(.horizontal, 8)
@@ -107,6 +123,48 @@ struct SettingsView: View {
                     Spacer(minLength: 0)
                 }
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .glass(24)
+    }
+
+    private var micCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            cardTitle("Mikrofon", icon: "mic.fill")
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(mic.isEnabled ? Color.vaudPurple : Color.white.opacity(0.3))
+                    .frame(width: 8, height: 8)
+                Text(mic.isEnabled ? (mic.isCapturing ? "Merekam masukan" : "Aktif") : "Nonaktif")
+                    .font(.vaud(13, .semibold))
+                    .foregroundStyle(.white)
+                Spacer(minLength: 0)
+                Text("\(mic.source.title) · \(mic.noiseSuppression.title)")
+                    .font(.vaud(12, .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            Button {
+                Haptics.tap()
+                showMicSheet = true
+            } label: {
+                HStack {
+                    Text("Atur sumber & noise suppression")
+                        .font(.vaud(12, .bold))
+                        .foregroundStyle(Color.vaudPurple)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.vaudPurple)
+                }
+                .frame(height: 36)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityIdentifier("settings-mic-options")
+            Text("Mikrofon hanya aktif kalau kamu menyalakannya — tidak mengubah pengaturan iOS.")
+                .font(.vaud(11))
+                .foregroundStyle(.white.opacity(0.35))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -183,7 +241,7 @@ struct SettingsView: View {
 
     private var footer: some View {
         VStack(spacing: 6) {
-            Text("VAUD 1.0.0 (1) · SwiftUI + AVFoundation")
+            Text("VAUD \(versionString) · SwiftUI + AVFoundation")
                 .font(.vaud(11, .semibold))
                 .foregroundStyle(.white.opacity(0.35))
             Text("Semua proses berjalan di perangkat. Tidak ada akun, iklan, atau server.")

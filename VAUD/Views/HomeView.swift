@@ -3,18 +3,30 @@ import UIKit
 import MediaPlayer
 import UniformTypeIdentifiers
 
-/// The recorder: camera preview (~70% of the screen), audio picker, visualiser and record button.
+/// The recorder: camera preview (~65% of the screen) with lens/photo/mic controls, soundtrack
+/// picker, visualiser and the shutter / record button.
 struct HomeView: View {
     @EnvironmentObject private var recorder: Recorder
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var audio: AudioEngine
     @EnvironmentObject private var camera: CameraController
+    @EnvironmentObject private var mic: MicInputController
 
     @State private var showSourceMenu = false
     @State private var showFilePicker = false
     @State private var showMusicPicker = false
+    @State private var showMicSheet = false
     @State private var isImporting = false
     @State private var importError: String?
+
+    // Camera options (photo-oriented; flash also drives the video torch).
+    @State private var flash: FlashSetting = .auto
+    @State private var aspect: PhotoAspect = .ratio9x16
+    @State private var timer: TimerSetting = .off
+
+    @State private var focusPoint: CGPoint?
+    @State private var focusToken = UUID()
+    @State private var shutterFlash = false
 
     var body: some View {
         GeometryReader { geo in
@@ -22,9 +34,8 @@ struct HomeView: View {
             let height = max(geo.size.height, 480)
             let contentH = max(320, height - Layout.tabBlock)
             let visH = Layout.visualizerHeight
-            let overlap = Layout.cameraOverlap
             let recordBlock = Layout.recordSize + 10
-            let camH = max(260, contentH - recordBlock - 10 - (visH - overlap))
+            let camH = max(320, contentH - recordBlock - 12 - visH - 12)
 
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
@@ -33,15 +44,18 @@ struct HomeView: View {
                     VisualizerPanel(onSelectTrack: { openSourceMenu() })
                         .frame(height: visH)
                         .padding(.horizontal, 20)
-                        .padding(.top, -overlap)
+                        .padding(.top, 12)
 
-                    Spacer().frame(height: 10)
+                    Spacer().frame(height: 12)
 
                     RecordButton(
                         isRecording: recorder.isRecording,
                         isProcessing: recorder.isProcessing,
+                        isCapturingPhoto: recorder.isCapturingPhoto,
+                        countdownActive: recorder.countdown != nil,
                         progress: recorder.recordProgress,
-                        isReady: library.selectedTrack != nil,
+                        isReady: shutterReady,
+                        captureMode: camera.captureMode,
                         action: handleRecordTap
                     )
 
@@ -58,11 +72,17 @@ struct HomeView: View {
         }
         .background(ScreenBackground())
         .onAppear {
-            camera.startSession()
+            camera.prepare()
             recorder.syncSelection()
         }
         .onDisappear {
-            camera.stopSession()
+            camera.stop()
+        }
+        .onChange(of: recorder.shutterTick) { _ in
+            shutterFlash = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+                shutterFlash = false
+            }
         }
         .sheet(isPresented: $showFilePicker) {
             DocumentPicker(
@@ -85,6 +105,10 @@ struct HomeView: View {
             )
             .ignoresSafeArea()
         }
+        .sheet(isPresented: $showMicSheet) {
+            MicSettingsSheet()
+                .environmentObject(mic)
+        }
         .alert(
             "Gagal mengimpor audio",
             isPresented: Binding(
@@ -103,7 +127,13 @@ struct HomeView: View {
     private func cameraCard(height: CGFloat) -> some View {
         ZStack {
             if camera.status == .ready {
-                CameraPreviewView(session: camera.session)
+                CameraPreviewView(
+                    session: camera.session,
+                    zoom: camera.zoomFactor,
+                    onFocus: { point in handleFocus(point) },
+                    onFocusDevicePoint: { devicePoint in camera.focus(at: devicePoint) },
+                    onPinchZoom: { value in camera.setZoom(value) }
+                )
             } else {
                 cameraPlaceholder
             }
@@ -112,10 +142,42 @@ struct HomeView: View {
         .frame(height: height)
         .background(Color(white: 0.05))
         .overlay(alignment: .bottom) {
-            LinearGradient(colors: [.clear, Color.black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 160)
+            LinearGradient(colors: [.clear, Color.black.opacity(0.62)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 220)
                 .allowsHitTesting(false)
         }
+        // Photo crop guide: dims whatever falls outside the chosen ratio.
+        .overlay {
+            if camera.captureMode == .photo, camera.status == .ready {
+                GeometryReader { proxy in
+                    PhotoAspectMask(aspect: aspect, size: proxy.size)
+                }
+                .animation(.easeOut(duration: 0.2), value: aspect)
+            }
+        }
+        .overlay(alignment: .topLeading) { topRow }
+        .overlay(alignment: .top) {
+            if recorder.isRecording {
+                recChip.padding(.top, 64)
+            } else if recorder.countdown == nil {
+                wordmark.padding(.top, 66)
+            }
+        }
+        .overlay { focusOverlay }
+        .overlay(alignment: .bottom) { bottomControls }
+        .overlay {
+            if let value = recorder.countdown {
+                CountdownOverlay(value: value)
+                    .transition(.opacity.combined(with: .scale(scale: 1.05)))
+            }
+        }
+        .overlay {
+            Color.white
+                .opacity(shutterFlash ? 0.85 : 0)
+                .allowsHitTesting(false)
+        }
+        .animation(.easeInOut(duration: 0.14), value: recorder.countdown)
+        .animation(.easeOut(duration: 0.16), value: shutterFlash)
         .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 34, style: .continuous)
@@ -128,7 +190,12 @@ struct HomeView: View {
                     lineWidth: 1
                 )
         )
-        .overlay(alignment: .topLeading) {
+        .padding(.horizontal, 12)
+    }
+
+    /// Audio picker · flash · lens (camera mode) chips.
+    private var topRow: some View {
+        HStack(spacing: 8) {
             GlassIconButton(
                 systemName: "music.note",
                 active: library.selectedTrack != nil,
@@ -137,16 +204,91 @@ struct HomeView: View {
             ) {
                 toggleSourceMenu()
             }
-            .padding(14)
-        }
-        .overlay(alignment: .top) {
-            if recorder.isRecording {
-                recChip.padding(.top, 18)
-            } else {
-                wordmark.padding(.top, 26)
+
+            Spacer(minLength: 0)
+
+            FlashChip(flash: flash, enabled: camera.hasFlash && !recorder.isProcessing) {
+                cycleFlash()
+            }
+
+            LensChip(mode: camera.mode, isSwitching: camera.isSwitching, enabled: !recorder.isBusy) {
+                cycleLens()
             }
         }
-        .padding(.horizontal, 12)
+        .padding(14)
+    }
+
+    /// Microphone toggle + meter, photo ratio / self-timer, photo-video switch and zoom slider.
+    private var bottomControls: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                MicCapsule(
+                    isEnabled: mic.isEnabled,
+                    isActive: mic.isActive,
+                    isCapturing: mic.isCapturing,
+                    level: mic.level
+                ) {
+                    toggleMic()
+                }
+
+                GlassIconButton(
+                    systemName: "slider.horizontal.3",
+                    size: 44,
+                    active: mic.isEnabled,
+                    label: "Pengaturan mikrofon",
+                    identifier: "mic-options-button"
+                ) {
+                    Haptics.tap()
+                    showMicSheet = true
+                }
+
+                Spacer(minLength: 0)
+
+                if camera.captureMode == .photo {
+                    AspectChip(aspect: aspect) { cycleAspect() }
+                    TimerChip(timer: timer) { cycleTimer() }
+                } else if camera.mode != .front {
+                    Text(camera.mode.title.uppercased())
+                        .font(.vaud(10, .bold))
+                        .tracking(1.2)
+                        .foregroundStyle(.white.opacity(0.65))
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Color.black.opacity(0.3)))
+                        .accessibilityIdentifier("lens-title")
+                }
+            }
+
+            HStack(spacing: 8) {
+                CaptureModeSwitch(
+                    mode: camera.captureMode,
+                    enabled: !recorder.isBusy && !recorder.isProcessing
+                ) { mode in
+                    recorder.setCaptureMode(mode)
+                }
+
+                ZoomCapsule(zoom: camera.zoomFactor, maxZoom: camera.maxZoomFactor) { value in
+                    camera.setZoom(value)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 12)
+    }
+
+    @ViewBuilder
+    private var focusOverlay: some View {
+        if let focusPoint {
+            GeometryReader { proxy in
+                FocusReticle()
+                    .position(
+                        x: min(max(focusPoint.x, 32), proxy.size.width - 32),
+                        y: min(max(focusPoint.y, 32), proxy.size.height - 32)
+                    )
+            }
+            .transition(.opacity)
+            .animation(.easeOut(duration: 0.18), value: focusPoint)
+        }
     }
 
     @ViewBuilder
@@ -174,7 +316,7 @@ struct HomeView: View {
                         Text("Izin kamera diperlukan")
                             .font(.vaud(16, .semibold))
                             .foregroundStyle(.white)
-                        Text("Aktifkan kamera untuk VAUD supaya pratinjau selfie muncul.")
+                        Text("Aktifkan kamera untuk VAUD supaya pratinjau muncul.")
                             .font(.vaud(12))
                             .foregroundStyle(.white.opacity(0.5))
                             .multilineTextAlignment(.center)
@@ -202,7 +344,7 @@ struct HomeView: View {
                         Text("Kamera tidak tersedia")
                             .font(.vaud(16, .semibold))
                             .foregroundStyle(.white)
-                        Text("Jalankan VAUD di iPhone untuk melihat pratinjau selfie.")
+                        Text("Jalankan VAUD di iPhone untuk melihat pratinjau kamera.")
                             .font(.vaud(12))
                             .foregroundStyle(.white.opacity(0.5))
                             .multilineTextAlignment(.center)
@@ -248,6 +390,56 @@ struct HomeView: View {
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(Capsule().strokeBorder(Color.vaudPurple.opacity(0.5), lineWidth: 1))
         .accessibilityIdentifier("rec-chip")
+    }
+
+    // MARK: - Camera actions
+
+    private var shutterReady: Bool {
+        camera.captureMode == .photo ? camera.status == .ready : library.selectedTrack != nil
+    }
+
+    private func cycleLens() {
+        Haptics.tap()
+        recorder.cycleLens()
+    }
+
+    private func cycleFlash() {
+        Haptics.tap()
+        flash = flash.next
+        recorder.setFlash(flash)
+    }
+
+    private func cycleAspect() {
+        Haptics.tap()
+        aspect = aspect.next
+    }
+
+    private func cycleTimer() {
+        Haptics.tap()
+        timer = timer.next
+        if recorder.countdown != nil, timer == .off {
+            recorder.cancelCountdown()
+        }
+    }
+
+    private func toggleMic() {
+        Haptics.tap()
+        recorder.setMic(!mic.isEnabled)
+    }
+
+    private func handleFocus(_ point: CGPoint) {
+        let token = UUID()
+        focusToken = token
+        withAnimation(.easeOut(duration: 0.12)) {
+            focusPoint = point
+        }
+        Haptics.impact(.light)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+            guard focusToken == token else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                focusPoint = nil
+            }
+        }
     }
 
     // MARK: - Audio source menu
@@ -414,17 +606,28 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Record
+    // MARK: - Shutter / record
 
     private func handleRecordTap() {
-        if recorder.isRecording {
-            recorder.stopRecording()
-        } else if recorder.isProcessing {
-            return
-        } else if library.selectedTrack == nil {
-            openSourceMenu()
-        } else {
-            recorder.startRecording()
+        switch camera.captureMode {
+        case .photo:
+            if recorder.countdown != nil {
+                Haptics.tap()
+                recorder.cancelCountdown()
+                return
+            }
+            guard !recorder.isCapturingPhoto, !recorder.isProcessing else { return }
+            recorder.shutter(flash: flash, aspect: aspect, timer: timer)
+        case .video:
+            if recorder.isRecording {
+                recorder.stopRecording()
+            } else if recorder.isProcessing || recorder.isCapturingPhoto || recorder.countdown != nil {
+                return
+            } else if library.selectedTrack == nil {
+                openSourceMenu()
+            } else {
+                recorder.shutter(flash: flash, aspect: aspect, timer: timer)
+            }
         }
     }
 

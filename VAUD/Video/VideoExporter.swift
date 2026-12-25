@@ -26,7 +26,13 @@ enum VideoExporter {
         let duration: TimeInterval
     }
 
-    static func mux(videoURL: URL, audioURL: URL, to outputURL: URL) async throws -> Output {
+    /// - Parameter micURL: Optional microphone recording (CAF) captured while recording; mixed in
+    ///   as a second audio track at `micVolume` while the soundtrack stays at full level.
+    static func mux(videoURL: URL,
+                    audioURL: URL,
+                    micURL: URL? = nil,
+                    micVolume: Float = 0.8,
+                    to outputURL: URL) async throws -> Output {
         let videoAsset = AVURLAsset(url: videoURL)
         let audioAsset = AVURLAsset(url: audioURL)
 
@@ -61,6 +67,18 @@ enum VideoExporter {
         let transform = try await sourceVideo.load(.preferredTransform)
         compositionVideo.preferredTransform = transform
 
+        // Audio mix: soundtrack at full level, optional live microphone track underneath.
+        var mixInputs: [AVMutableAudioMixInputParameters] = []
+        let soundtrackParams = AVMutableAudioMixInputParameters(track: compositionAudio)
+        soundtrackParams.setVolume(1.0, at: .zero)
+        mixInputs.append(soundtrackParams)
+
+        if let micURL, let micParams = await addMicrophone(micURL: micURL, to: composition, total: total, volume: micVolume) {
+            mixInputs.append(micParams)
+        }
+        let audioMix = AVMutableAudioMix()
+        audioMix.inputParameters = mixInputs
+
         try? FileManager.default.removeItem(at: outputURL)
 
         let presets = [AVAssetExportPreset1920x1080, AVAssetExportPreset1280x720, AVAssetExportPresetHighestQuality]
@@ -69,6 +87,7 @@ enum VideoExporter {
         }
         export.timeRange = range
         export.shouldOptimizeForNetworkUse = true
+        export.audioMix = audioMix
 
         if #available(iOS 18.0, *) {
             try await export.export(to: outputURL, as: .mp4)
@@ -89,5 +108,30 @@ enum VideoExporter {
         }
 
         return Output(url: outputURL, duration: totalSeconds)
+    }
+
+    /// Adds the live microphone recording as an extra audio track. Returns nil when the file has
+    /// no usable audio (e.g. the mic was enabled too late) so the export still succeeds silently.
+    private static func addMicrophone(micURL: URL,
+                                      to composition: AVMutableComposition,
+                                      total: CMTime,
+                                      volume: Float) async -> AVMutableAudioMixInputParameters? {
+        let micAsset = AVURLAsset(url: micURL)
+        guard let micTracks = try? await micAsset.loadTracks(withMediaType: .audio),
+              let micTrack = micTracks.first,
+              let micDuration = try? await micAsset.load(.duration) else { return nil }
+
+        let micRange = CMTimeRange(start: .zero, duration: CMTimeMinimum(total, micDuration))
+        guard CMTimeGetSeconds(micRange.duration) > 0.05 else { return nil }
+        guard let compositionMic = composition.addMutableTrack(withMediaType: .audio,
+                                                              preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
+        do {
+            try compositionMic.insertTimeRange(micRange, of: micTrack, at: .zero)
+        } catch {
+            return nil
+        }
+        let params = AVMutableAudioMixInputParameters(track: compositionMic)
+        params.setVolume(volume, at: .zero)
+        return params
     }
 }

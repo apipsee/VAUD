@@ -1,13 +1,20 @@
 import SwiftUI
 
-/// Big record button: idle (white disc + purple core), recording (stop square + progress ring),
-/// processing (spinner).
+/// Big action button. Video: idle (white disc + purple core), recording (stop square + progress
+/// ring), processing (spinner). Photo: shutter look (white ring + disc), timer countdown ring,
+/// capturing spinner.
 struct RecordButton: View {
     let isRecording: Bool
     let isProcessing: Bool
+    let isCapturingPhoto: Bool
+    let countdownActive: Bool
     let progress: Double
     let isReady: Bool
+    let captureMode: CaptureMode
     let action: () -> Void
+
+    private var isPhoto: Bool { captureMode == .photo }
+    private var isBusy: Bool { isProcessing || isCapturingPhoto }
 
     var body: some View {
         Button(action: action) {
@@ -24,12 +31,28 @@ struct RecordButton: View {
                         .padding(4)
                 }
 
-                if isProcessing {
+                if isBusy {
                     ProgressView().tint(.white)
                 } else if isRecording {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(Color.white)
                         .frame(width: 26, height: 26)
+                } else if countdownActive {
+                    // Tap again to cancel the self-timer.
+                    Circle()
+                        .strokeBorder(Color.vaudPurple.opacity(0.85), lineWidth: 3)
+                        .frame(width: 46, height: 46)
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                } else if isPhoto {
+                    // Camera shutter: ring + solid disc.
+                    Circle()
+                        .strokeBorder(Color.white, lineWidth: 4)
+                        .frame(width: 60, height: 60)
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 48, height: 48)
                 } else {
                     Circle()
                         .fill(Color.white)
@@ -52,6 +75,13 @@ struct RecordButton: View {
         }
         .buttonStyle(PressableButtonStyle())
         .accessibilityIdentifier("record-button")
-        .accessibilityLabel(isRecording ? "Berhenti merekam" : "Mulai merekam")
+        .accessibilityLabel(accessibilityLabel)
+    }
+
+    private var accessibilityLabel: String {
+        if countdownActive { return "Batalkan hitungan mundur" }
+        if isRecording { return "Berhenti merekam" }
+        if isPhoto { return "Ambil foto" }
+        return "Mulai merekam"
     }
 }

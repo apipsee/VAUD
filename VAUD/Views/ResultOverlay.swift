@@ -35,21 +35,25 @@ struct ResultOverlay: View {
                         Text("Preview")
                             .font(.vaud(24, .bold))
                             .foregroundStyle(.white)
-                        Text(showActions ? "Siap dibagikan" : "Memutar preview 3 detik…")
+                        Text(subtitle)
                             .font(.vaud(12, .medium))
                             .foregroundStyle(.white.opacity(0.5))
                     }
                     .padding(.top, 10)
 
-                    LoopingPlayerView(url: result.url)
-                        .frame(width: previewWidth, height: previewHeight)
-                        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                        )
-                        .shadow(color: Color.black.opacity(0.6), radius: 22, x: 0, y: 12)
-                        .accessibilityIdentifier("result-preview")
+                    if isPhoto {
+                        photoPreview(geo: geo)
+                    } else {
+                        LoopingPlayerView(url: result.url)
+                            .frame(width: previewWidth, height: previewHeight)
+                            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                            )
+                            .shadow(color: Color.black.opacity(0.6), radius: 22, x: 0, y: 12)
+                            .accessibilityIdentifier("result-preview")
+                    }
 
                     if showActions {
                         actions
@@ -63,7 +67,13 @@ struct ResultOverlay: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task { await runPreviewCountdown() }
+        .task {
+            if isPhoto {
+                withAnimation(.easeOut(duration: 0.25)) { showActions = true }
+            } else {
+                await runPreviewCountdown()
+            }
+        }
         .sheet(isPresented: $showShare) {
             ShareSheet(items: [result.url])
                 .ignoresSafeArea()
@@ -76,6 +86,36 @@ struct ResultOverlay: View {
     }
 
     // MARK: - 3 second preview
+
+    private var isPhoto: Bool { result.take.isPhoto }
+
+    private var subtitle: String {
+        if isPhoto { return "Foto siap dibagikan" }
+        return showActions ? "Siap dibagikan" : "Memutar preview 3 detik…"
+    }
+
+    /// Still photo: shown at its cropped aspect ratio inside the same footprint as the video.
+    private func photoPreview(geo: GeometryProxy) -> some View {
+        Group {
+            if let image = UIImage(contentsOfFile: result.url.path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                    )
+            } else {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(Color.white.opacity(0.06))
+            }
+        }
+        .frame(maxWidth: geo.size.width - 48,
+               maxHeight: min(geo.size.height * 0.56, (geo.size.width - 96) * 16 / 9))
+        .shadow(color: Color.black.opacity(0.6), radius: 22, x: 0, y: 12)
+        .accessibilityIdentifier("result-photo")
+    }
 
     private func runPreviewCountdown() async {
         withAnimation(.linear(duration: 3.0)) {
@@ -171,7 +211,7 @@ struct ResultOverlay: View {
                 return
             }
             do {
-                try await PhotoLibrarySaver.saveVideo(at: result.url)
+                try await PhotoLibrarySaver.save(at: result.url, isPhoto: isPhoto)
                 withAnimation(.easeOut(duration: 0.2)) {
                     saved = true
                 }

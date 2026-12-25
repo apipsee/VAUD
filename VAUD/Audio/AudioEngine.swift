@@ -47,8 +47,13 @@ final class AudioEngine: ObservableObject {
             currentTime = 0
             lastError = nil
             if engineConfigured {
+                // Re-wiring a live graph can throw inside AVAudioEngine, so hold the engine while
+                // the player is reconnected (this also keeps the microphone tap installed).
+                let wasRunning = engine.isRunning
+                if wasRunning { engine.pause() }
                 engine.disconnectNodeOutput(player)
                 engine.connect(player, to: engine.mainMixerNode, format: audioFile.processingFormat)
+                if wasRunning { try? engine.start() }
             }
         } catch {
             file = nil
@@ -127,6 +132,118 @@ final class AudioEngine: ObservableObject {
         currentTime = 0
     }
 
+    /// Set by `MicInputController`; runs on the audio render thread with each microphone buffer.
+    var micTapHandler: ((AVAudioPCMBuffer) -> Void)?
+
+    private(set) var isMicTapInstalled = false
+    /// Format the microphone tap was installed with (the writer uses it to open its CAF).
+    private(set) var micBufferFormat: AVAudioFormat?
+    private var wantsMicrophone = false
+    private var voiceProcessingApplied = false
+
+    // MARK: - Microphone input (shares this engine so playback keeps running)
+
+    /// Starts microphone capture on the shared engine. Returns nil on success, or an error message.
+    func startMicInput(voiceProcessing: Bool) -> String? {
+        wantsMicrophone = true
+        if !engineConfigured {
+            setSessionCategory()
+            configureEngineIfNeeded()
+        } else if !isMicTapInstalled {
+            // The session may still be .playback; upgrade it to playAndRecord before capturing.
+            setSessionCategory()
+        }
+        applyVoiceProcessing(voiceProcessing)
+        if let error = installMicTap() {
+            wantsMicrophone = false
+            return error
+        }
+        restartEngineIfNeeded()
+        guard engine.isRunning else {
+            removeMicTap()
+            wantsMicrophone = false
+            return "Mikrofon gagal dimulai."
+        }
+        return nil
+    }
+
+    /// Switches hardware voice processing while capturing. Voice processing changes the input
+    /// format, so the tap is reinstalled on the new format.
+    func updateMicVoiceProcessing(_ enabled: Bool) -> String? {
+        guard wantsMicrophone else { return nil }
+        applyVoiceProcessing(enabled)
+        return refreshMicTap()
+    }
+
+    /// Reinstalls the microphone tap after the input format changed (source / channel count).
+    func refreshMicTap() -> String? {
+        guard wantsMicrophone else { return nil }
+        if let error = installMicTap() {
+            return error
+        }
+        restartEngineIfNeeded()
+        return engine.isRunning ? nil : "Mikrofon gagal dimulai."
+    }
+
+    func stopMicInput() {
+        wantsMicrophone = false
+        removeMicTap()
+        if voiceProcessingApplied {
+            try? engine.inputNode.setVoiceProcessingEnabled(false)
+            voiceProcessingApplied = false
+        }
+        guard engineConfigured else { return }
+        let idle = !isPlaying && !isPaused
+        if idle && engine.isRunning {
+            engine.pause()
+        }
+        if idle {
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        } else {
+            setSessionCategory()
+            restartEngineIfNeeded()
+        }
+    }
+
+    private func applyVoiceProcessing(_ enabled: Bool) {
+        let input = engine.inputNode
+        guard input.isVoiceProcessingEnabled != enabled else {
+            voiceProcessingApplied = enabled
+            return
+        }
+        do {
+            try input.setVoiceProcessingEnabled(enabled)
+        } catch {
+            // Enhancement only; capture continues with whatever the node supports.
+        }
+        voiceProcessingApplied = input.isVoiceProcessingEnabled
+    }
+
+    private func installMicTap() -> String? {
+        let input = engine.inputNode
+        if isMicTapInstalled {
+            input.removeTap(onBus: 0)
+            isMicTapInstalled = false
+        }
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            return "Mikrofon tidak tersedia di perangkat ini."
+        }
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            self?.micTapHandler?(buffer)
+        }
+        isMicTapInstalled = true
+        micBufferFormat = format
+        return nil
+    }
+
+    private func removeMicTap() {
+        guard isMicTapInstalled else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        isMicTapInstalled = false
+        micBufferFormat = nil
+    }
+
     // MARK: - Engine
 
     private func hardStop() {
@@ -137,34 +254,18 @@ final class AudioEngine: ObservableObject {
         isPlaying = false
         isPaused = false
         bars = silentBars
-        if engineConfigured && engine.isRunning {
+        if engineConfigured && engine.isRunning && !wantsMicrophone {
             engine.pause()
         }
-        if engineConfigured {
+        if engineConfigured && !wantsMicrophone {
             try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
         }
     }
 
     @discardableResult
     private func ensureEngine() -> Bool {
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback, mode: .default, options: [])
-            try session.setActive(true)
-        } catch {
-            lastError = "Sesi audio gagal disiapkan."
-        }
-
-        if !engineConfigured {
-            engine.attach(player)
-            engine.connect(player, to: engine.mainMixerNode, format: file?.processingFormat)
-            engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
-                self?.handleTap(buffer)
-            }
-            engine.prepare()
-            engineConfigured = true
-        }
-
+        setSessionCategory()
+        configureEngineIfNeeded()
         if !engine.isRunning {
             do {
                 try engine.start()
@@ -174,6 +275,52 @@ final class AudioEngine: ObservableObject {
             }
         }
         return true
+    }
+
+    /// playAndRecord while the microphone is in use (playback + capture on one session),
+    /// plain playback otherwise.
+    private func setSessionCategory() {
+        let session = AVAudioSession.sharedInstance()
+        let recordMode = wantsMicrophone || isMicTapInstalled
+        do {
+            try session.setCategory(
+                recordMode ? .playAndRecord : .playback,
+                mode: .default,
+                options: recordMode ? [.defaultToSpeaker, .allowBluetooth] : []
+            )
+            try session.setActive(true)
+        } catch {
+            lastError = "Sesi audio gagal disiapkan."
+        }
+    }
+
+    private func configureEngineIfNeeded() {
+        guard !engineConfigured else { return }
+        engine.attach(player)
+        // No file yet (microphone enabled before a soundtrack was picked): connect with the
+        // hardware format so the graph is valid, then re-connect in `load(url:)` once a file exists.
+        var format = file?.processingFormat
+        if format == nil {
+            let hardware = engine.mainMixerNode.outputFormat(forBus: 0)
+            format = hardware.sampleRate > 0
+                ? hardware
+                : AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)
+        }
+        engine.connect(player, to: engine.mainMixerNode, format: format)
+        engine.mainMixerNode.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+            self?.handleTap(buffer)
+        }
+        engine.prepare()
+        engineConfigured = true
+    }
+
+    private func restartEngineIfNeeded() {
+        guard engineConfigured, !engine.isRunning else { return }
+        do {
+            try engine.start()
+        } catch {
+            lastError = "Engine audio gagal dijalankan."
+        }
     }
 
     /// Audio render thread.

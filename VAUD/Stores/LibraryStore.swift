@@ -191,6 +191,24 @@ final class LibraryStore: ObservableObject {
         return take
     }
 
+    /// Stores a captured (already cropped) photo as a JPEG take.
+    @discardableResult
+    func registerPhoto(data: Data, trackTitle: String?) throws -> Take {
+        let url = takesURL.appendingPathComponent(UUID().uuidString + ".jpg")
+        try data.write(to: url, options: .atomic)
+        let take = Take(
+            fileName: url.lastPathComponent,
+            duration: 0,
+            trackTitle: trackTitle,
+            folder: .none,
+            sizeBytes: Int64(data.count),
+            kind: .photo
+        )
+        takes.insert(take, at: 0)
+        saveTakes()
+        return take
+    }
+
     func take(withID id: UUID) -> Take? {
         takes.first { $0.id == id }
     }

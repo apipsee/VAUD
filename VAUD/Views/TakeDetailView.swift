@@ -1,5 +1,6 @@
 import SwiftUI
 import Photos
+import UIKit
 
 /// Detail sheet for one take: looping preview, metadata, folder (Good / Junk), share / save / delete.
 struct TakeDetailView: View {
@@ -50,7 +51,7 @@ struct TakeDetailView: View {
             }
             Button("Batal", role: .cancel) { }
         } message: {
-            Text("File video akan dihapus dari VAUD.")
+            Text(take?.isPhoto == true ? "File foto akan dihapus dari VAUD." : "File video akan dihapus dari VAUD.")
         }
         .alert("Gagal menyimpan ke Fotos", isPresented: $saveFailed) {
             Button("Tutup", role: .cancel) { }
@@ -66,15 +67,22 @@ struct TakeDetailView: View {
             VStack(spacing: 16) {
                 header(take)
 
-                LoopingPlayerView(url: library.takeURL(for: take))
-                    .aspectRatio(9.0 / 16.0, contentMode: .fit)
-                    .frame(maxWidth: 250)
-                    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                    )
-                    .shadow(color: Color.black.opacity(0.6), radius: 20, x: 0, y: 10)
+                Group {
+                    if take.isPhoto {
+                        TakePhotoDetail(url: library.takeURL(for: take))
+                            .frame(width: 250, height: 333)
+                    } else {
+                        LoopingPlayerView(url: library.takeURL(for: take))
+                            .aspectRatio(9.0 / 16.0, contentMode: .fit)
+                            .frame(maxWidth: 250)
+                            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                            )
+                            .shadow(color: Color.black.opacity(0.6), radius: 20, x: 0, y: 10)
+                    }
+                }
 
                 infoCard(take)
                 folderPicker(take)
@@ -106,7 +114,11 @@ struct TakeDetailView: View {
 
     private func infoCard(_ take: Take) -> some View {
         VStack(spacing: 0) {
-            infoRow("Durasi", formatTime(take.duration))
+            if take.isPhoto {
+                infoRow("Jenis", "Foto")
+            } else {
+                infoRow("Durasi", formatTime(take.duration))
+            }
             divider
             infoRow("Soundtrack", take.trackTitle ?? "—")
             divider
@@ -227,7 +239,7 @@ struct TakeDetailView: View {
                 return
             }
             do {
-                try await PhotoLibrarySaver.saveVideo(at: url)
+                try await PhotoLibrarySaver.save(at: url, isPhoto: take.isPhoto)
                 withAnimation(.easeOut(duration: 0.2)) {
                     saved = true
                 }
@@ -236,6 +248,38 @@ struct TakeDetailView: View {
                 saveFailed = true
             }
             isSaving = false
+        }
+    }
+}
+
+/// Full-frame preview for a photo take (letterboxed inside a 3:4 card).
+private struct TakePhotoDetail: View {
+    let url: URL
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.05)
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.6), radius: 20, x: 0, y: 10)
+        .task(id: url) {
+            if let cached = ThumbnailLoader.cached(url) {
+                image = cached
+                return
+            }
+            image = await ThumbnailLoader.load(url: url)
         }
     }
 }

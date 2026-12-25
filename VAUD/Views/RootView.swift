@@ -25,6 +25,7 @@ struct RootView: View {
         .environmentObject(recorder.library)
         .environmentObject(recorder.audio)
         .environmentObject(recorder.camera)
+        .environmentObject(recorder.mic)
         .preferredColorScheme(.dark)
         .fullScreenCover(item: $recorder.result) { result in
             ResultOverlay(result: result)

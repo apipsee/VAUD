@@ -38,6 +38,12 @@ enum TakeFolder: String, Codable, CaseIterable {
     }
 }
 
+/// Video (MP4 with the chosen soundtrack) or a still photo (JPEG crop).
+enum TakeKind: String, Codable {
+    case video
+    case photo
+}
+
 struct Take: Codable, Identifiable, Equatable {
     var id = UUID()
     var fileName: String
@@ -46,6 +52,8 @@ struct Take: Codable, Identifiable, Equatable {
     var trackTitle: String?
     var folder: TakeFolder = .none
     var sizeBytes: Int64 = 0
+    /// Optional so takes recorded before photo support (no key in takes.json) decode as video.
+    var kind: TakeKind? = .video
 }
 
 extension Take {
@@ -56,13 +64,21 @@ extension Take {
         return formatter
     }()
 
+    var isPhoto: Bool { kind == .photo }
+
     var displayTitle: String {
-        "Rekaman \(Self.titleFormatter.string(from: createdAt))"
+        let stamp = Self.titleFormatter.string(from: createdAt)
+        return isPhoto ? "Foto \(stamp)" : "Rekaman \(stamp)"
     }
 
     var detailLine: String {
         var parts = [formatTime(duration), formatFileSize(sizeBytes)]
-        if let trackTitle, !trackTitle.isEmpty { parts.append(trackTitle) }
+        if isPhoto {
+            parts = ["Foto", formatFileSize(sizeBytes)]
+            if let trackTitle, !trackTitle.isEmpty { parts.append(trackTitle) }
+        } else if let trackTitle, !trackTitle.isEmpty {
+            parts.append(trackTitle)
+        }
         return parts.joined(separator: " · ")
     }
 }

@@ -5,6 +5,7 @@ struct VisualizerPanel: View {
     @EnvironmentObject private var recorder: Recorder
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var audio: AudioEngine
+    @EnvironmentObject private var camera: CameraController
 
     let onSelectTrack: () -> Void
 
@@ -64,8 +65,10 @@ struct VisualizerPanel: View {
                         .fixedSize()
                         .accessibilityIdentifier("visualizer-time")
                 }
-                VisualizerBars(bars: audio.bars, isActive: audio.isPlaying)
+                // The bars stretch on the ultra-wide lens and tighten on the tele lens.
+                VisualizerBars(bars: audio.bars, isActive: audio.isPlaying, spread: camera.mode.visualizerScale)
                     .frame(height: 30)
+                    .animation(.easeOut(duration: 0.25), value: camera.mode)
             }
         }
         .padding(.horizontal, 12)
@@ -121,6 +124,8 @@ struct VisualizerPanel: View {
 struct VisualizerBars: View {
     let bars: [Float]
     let isActive: Bool
+    /// Camera field-of-view factor: < 1 spreads the bars wider (ultra-wide), > 1 tightens them (tele).
+    var spread: Float = 1
 
     var body: some View {
         Group {
@@ -152,8 +157,26 @@ struct VisualizerBars: View {
         return values
     }
 
+    /// Re-maps the 32 bands so the spectrum widens on ultra-wide (spread < 1) and narrows on tele.
+    private func reTuned(_ source: [Float]) -> [Float] {
+        let factor = Double(spread)
+        guard source.count > 2, abs(factor - 1) > 0.001 else { return source }
+        let n = source.count
+        return (0..<n).map { index in
+            let t = Double(index) / Double(n - 1)
+            let u = 0.5 + (t - 0.5) / factor
+            guard u >= 0, u <= 1 else { return 0 }
+            let position = u * Double(n - 1)
+            let low = Int(position.rounded(.down))
+            let high = min(n - 1, low + 1)
+            let fraction = Float(position - Double(low))
+            return source[low] * (1 - fraction) + source[high] * fraction
+        }
+    }
+
     private func draw(context: inout GraphicsContext, size: CGSize, values: [Float], opacity: Double) {
-        let count = values.count
+        let shaped = reTuned(values)
+        let count = shaped.count
         guard count > 0, size.width > 0 else { return }
         let spacing: CGFloat = 3
         let barWidth = max(2, (size.width - spacing * CGFloat(count - 1)) / CGFloat(count))
@@ -163,7 +186,7 @@ struct VisualizerBars: View {
             Color.vaudPurpleSoft.opacity(opacity)
         ])
 
-        for (index, value) in values.enumerated() {
+        for (index, value) in shaped.enumerated() {
             let amplitude = CGFloat(min(1, max(0, value)))
             let height = max(barWidth, amplitude * size.height)
             let x = CGFloat(index) * (barWidth + spacing)

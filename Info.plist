@@ -27,11 +27,13 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.photo-video</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Kamera depan VAUD dipakai untuk merekam video selfie dengan soundtrack pilihanmu.</string>
+	<string>VAUD memakai kamera depan dan kamera belakang (ultra-wide, wide, tele) untuk merekam video dan foto dengan soundtrack pilihanmu.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>VAUD memakai mikrofon saat kamu menyalakan mic manual, untuk merekam suara langsung di samping soundtrack.</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>VAUD memakai lagu dari library Music sebagai soundtrack video.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>VAUD menyimpan video hasil rekaman ke aplikasi Fotos.</string>
+	<string>VAUD menyimpan video dan foto hasil rekaman ke aplikasi Fotos.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -43,8 +43,13 @@ struct TakeCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
-                    Image(systemName: "play.fill").font(.system(size: 8, weight: .bold))
-                    Text(formatTime(take.duration)).font(.vaudMono(11, .semibold))
+                    if take.isPhoto {
+                        Image(systemName: "camera.fill").font(.system(size: 8, weight: .bold))
+                        Text("FOTO").font(.vaudMono(11, .semibold))
+                    } else {
+                        Image(systemName: "play.fill").font(.system(size: 8, weight: .bold))
+                        Text(formatTime(take.duration)).font(.vaudMono(11, .semibold))
+                    }
                 }
                 .foregroundStyle(.white.opacity(0.85))
                 Text(take.displayTitle)
